@@ -10,10 +10,10 @@ const MAX_JOLTAGES: usize = 11;
 
 type Column = [i32; MAX_JOLTAGES];
 
-pub struct Machine {
-    lights: u32,
-    buttons: Vec<u32>,
-    joltages: Vec<i32>,
+pub struct Machine<'a> {
+    lights: &'a str,
+    buttons: &'a str,
+    joltages: &'a str,
 }
 
 struct Subspace {
@@ -30,48 +30,46 @@ struct Basis {
     vs: Column,
 }
 
-pub fn parse(input: &str) -> Vec<Machine> {
+pub fn parse(input: &str) -> Vec<Machine<'_>> {
     input.lines().map(parse_machine).collect()
 }
 
-pub fn part1(input: &[Machine]) -> u32 {
+pub fn part1(input: &[Machine<'_>]) -> u32 {
     input.iter().map(configure_lights).sum()
 }
 
-pub fn part2(input: &[Machine]) -> i32 {
+pub fn part2(input: &[Machine<'_>]) -> i32 {
     input.iter().map(configure_joltages).sum()
 }
 
-/// Convert light patterns and buttons to bitmasks to speed up part one.
-fn parse_machine(line: &str) -> Machine {
-    let tokens: Vec<_> = line.split_ascii_whitespace().collect();
-    let last = tokens.len() - 1;
-
-    let lights = tokens[0][1..]
-        .bytes()
-        .enumerate()
-        .fold(0, |light, (i, b)| light | (u32::from(b == b'#') << i));
-    let buttons = tokens[1..last]
-        .iter()
-        .map(|token| token.iter_unsigned().fold(0, |button, i: u32| button | (1 << i)))
-        .collect();
-    let joltages = tokens[last].iter_signed().collect();
-
+/// Only split each machine into its three sections, as each part needs the numbers
+/// in a different format.
+fn parse_machine(line: &str) -> Machine<'_> {
+    let (lights, rest) = line.split_once(' ').unwrap();
+    let (buttons, joltages) = rest.rsplit_once(' ').unwrap();
     Machine { lights, buttons, joltages }
 }
 
 /// Check all patterns with one set bit, then patterns with two set bits, and so on,
 /// returning early as soon as we find a match without checking all possible combinations.
-fn configure_lights(machine: &Machine) -> u32 {
-    let Machine { lights, buttons, joltages } = machine;
-    let width = joltages.len();
-    let height = buttons.len();
+fn configure_lights(machine: &Machine<'_>) -> u32 {
+    // Convert light patterns and buttons to bitmasks, excluding the enclosing brackets.
+    let width = machine.lights.len() - 2;
+    let lights = machine.lights[1..]
+        .bytes()
+        .enumerate()
+        .fold(0, |light, (i, b)| light | (u32::from(b == b'#') << i));
 
-    let mut rank = 0;
-    let mut h = [0; MAX_BUTTONS];
+    let mut height = 0;
+    let mut h = [0_u32; MAX_BUTTONS];
     let mut u: [u32; MAX_BUTTONS] = from_fn(|row| 1 << row);
 
-    h[..height].copy_from_slice(buttons);
+    for button in machine.buttons.split_ascii_whitespace() {
+        h[height] = button.iter_unsigned().fold(0, |mask, i: u32| mask | (1 << i));
+        height += 1;
+    }
+
+    let mut rank = 0;
 
     for col in 0..width {
         let mask = 1 << col;
@@ -110,7 +108,7 @@ fn configure_lights(machine: &Machine) -> u32 {
 /// then use [Gaussian Elimination](https://en.wikipedia.org/wiki/Gaussian_elimination)
 /// to reduce (the up to 13) dimensions of the full solution space to a (between 0 and 3)
 /// dimensional subspace of only the free variables.
-fn configure_joltages(machine: &Machine) -> i32 {
+fn configure_joltages(machine: &Machine<'_>) -> i32 {
     let subspace @ Subspace { rank, nullity, lcm, rhs, .. } = gaussian_elimination(machine);
     let particular_solution = rhs[..rank].iter().sum();
 
@@ -122,26 +120,32 @@ fn configure_joltages(machine: &Machine) -> i32 {
     }
 }
 
-fn gaussian_elimination(machine: &Machine) -> Subspace {
-    let Machine { buttons, joltages, .. } = machine;
-    let width = buttons.len();
-    let height = joltages.len();
-
+fn gaussian_elimination(machine: &Machine<'_>) -> Subspace {
+    // Buttons are columns here but rows in part one, so the dimensions are swapped.
+    let mut width = 0;
+    let mut height = 0;
+    let mut joltages = [0; MAX_JOLTAGES];
     let mut equations = [[0; MAX_BUTTONS]; MAX_JOLTAGES];
 
-    for row in 0..height {
-        equations[row][width] = joltages[row];
+    for joltage in machine.joltages.iter_signed() {
+        joltages[height] = joltage;
+        height += 1;
     }
 
-    for col in 0..width {
+    for button in machine.buttons.split_ascii_whitespace() {
         let mut limit = i32::MAX;
 
-        for row in buttons[col].biterator() {
-            equations[row][col] = 1;
+        for row in button.iter_unsigned::<usize>() {
+            equations[row][width] = 1;
             limit = limit.min(joltages[row]);
         }
 
-        equations[height][col] = limit;
+        equations[height][width] = limit;
+        width += 1;
+    }
+
+    for row in 0..height {
+        equations[row][width] = joltages[row];
     }
 
     let mut rank = 0;
